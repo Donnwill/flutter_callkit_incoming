@@ -233,9 +233,9 @@ class CallkitIncomingActivity : Activity() {
         var avatarUrl = data?.getString(CallkitConstants.EXTRA_CALLKIT_AVATAR, "")
         if (!avatarUrl.isNullOrEmpty()) {
             ivAvatar.visibility = View.VISIBLE
-            if (!avatarUrl.startsWith("http://", true) && !avatarUrl.startsWith("https://", true)) {
-                avatarUrl = String.format("file:///android_asset/flutter_assets/%s", avatarUrl)
-            }
+            // HEARTSPAGES: the same rule the notification uses, so the face on
+            // the lock screen is the face on the notification.
+            avatarUrl = resolveHeartsPagesAvatar(avatarUrl)
             val headers =
                 data?.getSerializable(CallkitConstants.EXTRA_CALLKIT_HEADERS) as HashMap<String, Any?>
             ImageLoaderProvider.loadImage(this@CallkitIncomingActivity, avatarUrl, headers, R.drawable.ic_default_avatar, ivAvatar)
