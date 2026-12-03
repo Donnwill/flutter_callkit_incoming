@@ -92,7 +92,15 @@ class CallkitNotificationService : Service() {
                 CallkitConstants.ACTION_CALL_ACCEPT -> {
                     intent.getBundleExtra(CallkitConstants.EXTRA_CALLKIT_INCOMING_DATA)
                         ?.let {
-                            getCallkitNotificationManager()?.clearIncomingNotification(it, true)
+                            // HEARTSPAGES: the manager that rang this call, which
+                            // for a call rung before Dart existed is not the
+                            // plugin's. Asking the plugin for one here stopped a
+                            // sound player that had never started and left the
+                            // phone ringing after the user had answered.
+                            CallkitIncomingBroadcastReceiver
+                                .heartsPagesNotificationManager(this)
+                                .clearIncomingNotification(it, true)
+                            CallkitIncomingBroadcastReceiver.releaseStandaloneNotificationManager()
                             if (it.getBoolean(CallkitConstants.EXTRA_CALLKIT_CALLING_SHOW, true)) {
                                 showOngoingCallNotification(it)
                             } else {

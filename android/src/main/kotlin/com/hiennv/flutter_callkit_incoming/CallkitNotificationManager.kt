@@ -206,16 +206,40 @@ class CallkitNotificationManager(
         )
         notificationBuilder?.setOnlyAlertOnce(true)
         notificationBuilder?.setSound(null)
+        // HEARTSPAGES: full screen intent, pointed at the plugin's activity.
+        //
+        // Pointed at the app instead, Android cold starts Flutter over the
+        // lock screen: twelve seconds of splash on a sleeping phone before
+        // anything answerable appeared. This activity is native and draws at
+        // once, which is why every other calling app uses one. What made it
+        // look wrong was the avatar silently failing, fixed now, and its
+        // layout, which the app overrides.
         notificationBuilder?.setFullScreenIntent(
             getActivityPendingIntent(notificationId, data), true
         )
+
+        // HEARTSPAGES: the same screen the full screen intent opens, for the
+        // same reason given above, and this was arrived at the long way round.
+        //
+        // Pointing it at the app instead was tried, so that the tap landed on
+        // the app's own answering page. It does, and it works, but Flutter has
+        // to be ready: a tap a second or two after the notification appears
+        // beats the engine and buys several seconds of black screen in
+        // exchange for a nicer screen afterwards. This one draws in 0.3s from
+        // nothing at all, every time.
+        //
+        // Answering from it is no longer the slow half it used to be, because
+        // `CallEngineWarmer` has been starting Flutter since the phone began
+        // ringing. The user gets the instant screen and the fast answer.
         notificationBuilder?.setContentIntent(getActivityPendingIntent(notificationId, data))
         notificationBuilder?.setDeleteIntent(getTimeOutPendingIntent(notificationId, data))
         val typeCall = data.getInt(CallkitConstants.EXTRA_CALLKIT_TYPE, -1)
-        var smallIcon = context.applicationInfo.icon
-        if (typeCall > 0) {
-            smallIcon = R.drawable.ic_video
-        }
+        // HEARTSPAGES: a voice call used to fall through to the launcher icon.
+        // A status bar icon is drawn from alpha alone and a launcher icon's
+        // alpha is a full rounded square, so a voice call showed a white blob
+        // while a video call showed a proper glyph. 3.1.5 used ic_accept here
+        // and 3.1.6 dropped the branch. Restored.
+        val smallIcon = if (typeCall > 0) R.drawable.ic_video else R.drawable.ic_accept
         notificationBuilder?.setSmallIcon(smallIcon)
         val actionColor = data.getString(CallkitConstants.EXTRA_CALLKIT_ACTION_COLOR, "#4CAF50")
         try {
@@ -253,14 +277,7 @@ class CallkitNotificationManager(
                 }
                 var avatarUrl = data.getString(CallkitConstants.EXTRA_CALLKIT_AVATAR, "")
                 if (!avatarUrl.isNullOrEmpty()) {
-                    if (!avatarUrl.startsWith("http://", true) && !avatarUrl.startsWith(
-                            "https://",
-                            true
-                        )
-                    ) {
-                        avatarUrl =
-                            String.format("file:///android_asset/flutter_assets/%s", avatarUrl)
-                    }
+                    avatarUrl = resolveAvatar(avatarUrl)
                     val headers =
                         data.getSerializable(CallkitConstants.EXTRA_CALLKIT_HEADERS) as HashMap<String, Any?>
                     if (targetInComingAvatarCustom == null) targetInComingAvatarCustom =
@@ -306,13 +323,7 @@ class CallkitNotificationManager(
             )
             var avatarUrl = data.getString(CallkitConstants.EXTRA_CALLKIT_AVATAR, "")
             if (!avatarUrl.isNullOrEmpty()) {
-                if (!avatarUrl.startsWith("http://", true) && !avatarUrl.startsWith(
-                        "https://",
-                        true
-                    )
-                ) {
-                    avatarUrl = String.format("file:///android_asset/flutter_assets/%s", avatarUrl)
-                }
+                avatarUrl = resolveAvatar(avatarUrl)
                 val headers =
                     data.getSerializable(CallkitConstants.EXTRA_CALLKIT_HEADERS) as HashMap<String, Any?>
                 if (targetInComingAvatarDefault == null) targetInComingAvatarDefault =
@@ -390,9 +401,7 @@ class CallkitNotificationManager(
         )
         var avatarUrl = data.getString(CallkitConstants.EXTRA_CALLKIT_AVATAR, "")
         if (!avatarUrl.isNullOrEmpty()) {
-            if (!avatarUrl.startsWith("http://", true) && !avatarUrl.startsWith("https://", true)) {
-                avatarUrl = String.format("file:///android_asset/flutter_assets/%s", avatarUrl)
-            }
+            avatarUrl = resolveAvatar(avatarUrl)
             val headers =
                 data.getSerializable(CallkitConstants.EXTRA_CALLKIT_HEADERS) as HashMap<String, Any?>
 
@@ -401,6 +410,9 @@ class CallkitNotificationManager(
             ImageLoaderProvider.loadImage(context, avatarUrl, headers, targetInComingAvatarCustom)
         }
     }
+
+    /** HEARTSPAGES: see `resolveHeartsPagesAvatar`, shared with the activity. */
+    private fun resolveAvatar(avatarUrl: String): String = resolveHeartsPagesAvatar(avatarUrl)
 
     private fun getSystemFormattedTime(context: Context): String {
         val currentTimeMillis = System.currentTimeMillis()
@@ -440,6 +452,13 @@ class CallkitNotificationManager(
             }
         }
         notificationMissingBuilder?.setWhen(System.currentTimeMillis())
+        // HEARTSPAGES: the line under the name is otherwise the handle, which
+        // belongs to the ringing screen and says "Incoming voice call". On a
+        // call that was missed that is both wrong and a contradiction of the
+        // "Missed call" above it. The app's own words for the kind of call are
+        // in the calling subtitle, so they are used here too.
+        val missedText = data.getString(CallkitConstants.EXTRA_CALLKIT_CALLING_SUBTITLE, "")
+            .ifEmpty { data.getString(CallkitConstants.EXTRA_CALLKIT_HANDLE, "") }
         val textMissedCall = data.getString(CallkitConstants.EXTRA_CALLKIT_MISSED_CALL_SUBTITLE, "")
         notificationMissingBuilder?.setSubText(
             if (TextUtils.isEmpty(textMissedCall)) context.getString(
@@ -472,12 +491,9 @@ class CallkitNotificationManager(
             val isShowCallID =
                 data.getBoolean(CallkitConstants.EXTRA_CALLKIT_IS_SHOW_CALL_ID, false)
             if (isShowCallID) {
-                notificationMissingViews?.setTextViewText(
-                    R.id.tvNumber, data.getString(CallkitConstants.EXTRA_CALLKIT_HANDLE, "")
-                )
-                notificationMissingSmallViews?.setTextViewText(
-                    R.id.tvNumber, data.getString(CallkitConstants.EXTRA_CALLKIT_HANDLE, "")
-                )
+                // HEARTSPAGES: see missedText above.
+                notificationMissingViews?.setTextViewText(R.id.tvNumber, missedText)
+                notificationMissingSmallViews?.setTextViewText(R.id.tvNumber, missedText)
             }
             notificationMissingViews?.setOnClickPendingIntent(
                 R.id.llCallback, getCallbackPendingIntent(missedNotificationId, data)
@@ -497,13 +513,7 @@ class CallkitNotificationManager(
 
             var avatarUrl = data.getString(CallkitConstants.EXTRA_CALLKIT_AVATAR, "")
             if (!avatarUrl.isNullOrEmpty()) {
-                if (!avatarUrl.startsWith("http://", true) && !avatarUrl.startsWith(
-                        "https://",
-                        true
-                    )
-                ) {
-                    avatarUrl = String.format("file:///android_asset/flutter_assets/%s", avatarUrl)
-                }
+                avatarUrl = resolveAvatar(avatarUrl)
                 val headers =
                     data.getSerializable(CallkitConstants.EXTRA_CALLKIT_HEADERS) as HashMap<String, Any?>
 
@@ -525,20 +535,11 @@ class CallkitNotificationManager(
                     CallkitConstants.EXTRA_CALLKIT_NAME_CALLER, ""
                 )
             )
-            notificationMissingBuilder?.setContentText(
-                data.getString(
-                    CallkitConstants.EXTRA_CALLKIT_HANDLE, ""
-                )
-            )
+            // HEARTSPAGES: see missedText above.
+            notificationMissingBuilder?.setContentText(missedText)
             var avatarUrl = data.getString(CallkitConstants.EXTRA_CALLKIT_AVATAR, "")
             if (!avatarUrl.isNullOrEmpty()) {
-                if (!avatarUrl.startsWith("http://", true) && !avatarUrl.startsWith(
-                        "https://",
-                        true
-                    )
-                ) {
-                    avatarUrl = String.format("file:///android_asset/flutter_assets/%s", avatarUrl)
-                }
+                avatarUrl = resolveAvatar(avatarUrl)
                 val headers =
                     data.getSerializable(CallkitConstants.EXTRA_CALLKIT_HEADERS) as HashMap<String, Any?>
 
@@ -612,20 +613,27 @@ class CallkitNotificationManager(
             }
         }
         val textCalling = data.getString(CallkitConstants.EXTRA_CALLKIT_CALLING_SUBTITLE, "")
-        notificationOngoingBuilder?.setSubText(
-            if (TextUtils.isEmpty(textCalling)) context.getString(
-                R.string.text_calling
-            ) else textCalling
-        )
+        // HEARTSPAGES: the app writes this notification's own words here, and
+        // they are shown as the line under the name below rather than as a
+        // subtext above it as well, which would be the same words twice.
+        //
+        // The line under the name is otherwise the handle, and the handle
+        // belongs to the ringing screen: it says "Incoming voice call", which
+        // is wrong twice over here. This notification outlives the ring, so on
+        // the phone that was called it kept saying it through a call that had
+        // been running for minutes, and on the caller's phone the call was
+        // never incoming at all.
+        val hasOwnWording = !TextUtils.isEmpty(textCalling)
+        if (!hasOwnWording) {
+            notificationOngoingBuilder?.setSubText(context.getString(R.string.text_calling))
+        }
         notificationOngoingBuilder?.setOngoing(true)
         notificationOngoingBuilder?.setAutoCancel(false)
         notificationOngoingBuilder?.setSound(null)
 
         val typeCall = data.getInt(CallkitConstants.EXTRA_CALLKIT_TYPE, -1)
-        var smallIcon = context.applicationInfo.icon
-        if (typeCall > 0) {
-            smallIcon = R.drawable.ic_video
-        }
+        // HEARTSPAGES: as above, for the notification shown during a call.
+        val smallIcon = if (typeCall > 0) R.drawable.ic_video else R.drawable.ic_accept
         notificationOngoingBuilder?.setSmallIcon(smallIcon)
 
         val isCustomNotification =
@@ -640,33 +648,27 @@ class CallkitNotificationManager(
                 val callStyle = NotificationCompat.CallStyle.forOngoingCall(
                     person, getHangupPendingIntent(onGoingNotificationId, data)
                 )
-                callStyle.setVerificationText(
-                    if (TextUtils.isEmpty(textCalling)) context.getString(
-                        R.string.text_calling
-                    ) else textCalling
-                )
+                // HEARTSPAGES: see hasOwnWording above.
+                if (!hasOwnWording) {
+                    callStyle.setVerificationText(context.getString(R.string.text_calling))
+                }
                 notificationOngoingBuilder?.setStyle(callStyle)
 
 
                 val isShowCallID =
                     data.getBoolean(CallkitConstants.EXTRA_CALLKIT_IS_SHOW_CALL_ID, false)
                 if (isShowCallID) {
+                    // HEARTSPAGES: the app's own words for a call that is
+                    // running, falling back to the handle it rang with.
                     notificationOngoingBuilder?.setContentText(
-                        data.getString(
+                        if (hasOwnWording) textCalling else data.getString(
                             CallkitConstants.EXTRA_CALLKIT_HANDLE, ""
                         )
                     )
                 }
                 var avatarUrl = data.getString(CallkitConstants.EXTRA_CALLKIT_AVATAR, "")
                 if (!avatarUrl.isNullOrEmpty()) {
-                    if (!avatarUrl.startsWith("http://", true) && !avatarUrl.startsWith(
-                            "https://",
-                            true
-                        )
-                    ) {
-                        avatarUrl =
-                            String.format("file:///android_asset/flutter_assets/%s", avatarUrl)
-                    }
+                    avatarUrl = resolveAvatar(avatarUrl)
                     val headers =
                         data.getSerializable(CallkitConstants.EXTRA_CALLKIT_HEADERS) as HashMap<String, Any?>
                     if (targetOnGoingAvatarCustom == null) targetOnGoingAvatarCustom =
@@ -697,12 +699,13 @@ class CallkitNotificationManager(
                 val isShowCallID =
                     data.getBoolean(CallkitConstants.EXTRA_CALLKIT_IS_SHOW_CALL_ID, false)
                 if (isShowCallID) {
-                    notificationOngoingViews?.setTextViewText(
-                        R.id.tvNumber, data.getString(CallkitConstants.EXTRA_CALLKIT_HANDLE, "")
-                    )
-                    notificationOngoingSmallViews?.setTextViewText(
-                        R.id.tvNumber, data.getString(CallkitConstants.EXTRA_CALLKIT_HANDLE, "")
-                    )
+                    // HEARTSPAGES: as above, for the phones below Android 14
+                    // that draw this notification themselves.
+                    val ongoingText =
+                        if (hasOwnWording) textCalling
+                        else data.getString(CallkitConstants.EXTRA_CALLKIT_HANDLE, "")
+                    notificationOngoingViews?.setTextViewText(R.id.tvNumber, ongoingText)
+                    notificationOngoingSmallViews?.setTextViewText(R.id.tvNumber, ongoingText)
                 }
                 notificationOngoingViews?.setOnClickPendingIntent(
                     R.id.llHangup, getHangupPendingIntent(onGoingNotificationId, data)
@@ -724,14 +727,7 @@ class CallkitNotificationManager(
 
                 var avatarUrl = data.getString(CallkitConstants.EXTRA_CALLKIT_AVATAR, "")
                 if (!avatarUrl.isNullOrEmpty()) {
-                    if (!avatarUrl.startsWith("http://", true) && !avatarUrl.startsWith(
-                            "https://",
-                            true
-                        )
-                    ) {
-                        avatarUrl =
-                            String.format("file:///android_asset/flutter_assets/%s", avatarUrl)
-                    }
+                    avatarUrl = resolveAvatar(avatarUrl)
                     val headers =
                         data.getSerializable(CallkitConstants.EXTRA_CALLKIT_HEADERS) as HashMap<String, Any?>
 
@@ -763,13 +759,7 @@ class CallkitNotificationManager(
             )
             var avatarUrl = data.getString(CallkitConstants.EXTRA_CALLKIT_AVATAR, "")
             if (!avatarUrl.isNullOrEmpty()) {
-                if (!avatarUrl.startsWith("http://", true) && !avatarUrl.startsWith(
-                        "https://",
-                        true
-                    )
-                ) {
-                    avatarUrl = String.format("file:///android_asset/flutter_assets/%s", avatarUrl)
-                }
+                avatarUrl = resolveAvatar(avatarUrl)
                 val headers =
                     data.getSerializable(CallkitConstants.EXTRA_CALLKIT_HEADERS) as HashMap<String, Any?>
 
@@ -1028,16 +1018,30 @@ class CallkitNotificationManager(
     @SuppressLint("MissingPermission")
     fun showIncomingNotification(data: Bundle) {
         val callkitNotification = getIncomingNotification(data)
+
+        // HEARTSPAGES: restored. These three lines were lost when the package
+        // was copied in, and nothing else was: the import, the constant, the
+        // field, the teardown in `clearIncomingNotification` and the receiver
+        // class all survived with no caller, which is what an accidental drop
+        // looks like rather than a decision.
+        //
+        // They are the ringtone. The notification cannot make the sound
+        // itself, because both the channel and the builder set it to null, and
+        // Telecom will not either: the connection is self-managed, so it puts
+        // the phone into MODE_RINGTONE, logs "Ending early", and leaves the
+        // ringing to the app. Without this a call arriving with the app closed
+        // only buzzed twice, which is the channel's own vibration pattern
+        // playing once.
         if (incomingChannelEnabled()) {
             callkitSoundPlayerManager?.play(data)
-            // Start Signify modification
+
             volumeKeyReceiver = VolumeKeyBroadcastReceiver()
             context.registerReceiver(
                 volumeKeyReceiver,
                 IntentFilter(ACTION_VOLUME_CHANGED)
             )
-            // End Signify modification
         }
+
         callkitNotification?.let {
             getNotificationManager().notify(
                 it.id, callkitNotification.notification

@@ -81,3 +81,26 @@ class Utils {
         }
     }
 }
+
+/**
+ * HEARTSPAGES: where an avatar path is allowed to point.
+ *
+ * Upstream assumes anything that is not http(s) names an asset bundled in the
+ * APK and rewrites it into `file:///android_asset/flutter_assets/`. Our
+ * picture is end to end encrypted, so it is decrypted on the phone and written
+ * to the app's own files: the path handed over is already a real file, and
+ * prefixing it looked for the whole disk path inside the APK and found
+ * nothing.
+ *
+ * Lives here because two places load that avatar, the notification and the
+ * full screen activity, and fixing only the first is exactly how the call
+ * notification got the partner's face while the lock screen kept a grey
+ * silhouette.
+ */
+internal fun resolveHeartsPagesAvatar(avatarUrl: String): String {
+    if (avatarUrl.startsWith("http://", true) || avatarUrl.startsWith("https://", true)) return avatarUrl
+    if (avatarUrl.startsWith("file://", true)) return avatarUrl
+    if (avatarUrl.startsWith("/")) return "file://$avatarUrl"
+
+    return String.format("file:///android_asset/flutter_assets/%s", avatarUrl)
+}

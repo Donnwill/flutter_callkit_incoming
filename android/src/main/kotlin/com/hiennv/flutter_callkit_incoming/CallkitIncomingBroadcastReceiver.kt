@@ -16,6 +16,53 @@ import androidx.core.content.ContextCompat
 class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
 
     companion object {
+
+        /** HEARTSPAGES: see requireNotificationManager. */
+        private var standaloneNotificationManager: CallkitNotificationManager? = null
+
+        /**
+         * HEARTSPAGES: dropped once the call it was ringing is over, so the
+         * next call is free to use the plugin's own manager again. Keeping it
+         * would mean one object ringing for every call this process ever sees.
+         *
+         * Internal because accepting a call is handled by
+         * CallkitNotificationService rather than by this receiver, and the
+         * object that started the ringtone has to be the one told to stop.
+         */
+        internal fun releaseStandaloneNotificationManager() {
+            standaloneNotificationManager?.destroy()
+            standaloneNotificationManager = null
+        }
+
+        /**
+         * HEARTSPAGES: the notification manager for this call, standalone first.
+         *
+         * The plugin's own manager only exists once Dart has attached to an
+         * engine. A push that starts the process has none of that, so one is
+         * built here and kept, because a receiver is a new object per broadcast
+         * and the same instance has to take the notification down again.
+         *
+         * The standalone comes first and the order matters: it is the object
+         * holding the ringtone and the vibration. By the time the call is
+         * answered or runs out, Dart has usually woken and the plugin exists,
+         * so asking the plugin for its manager handed back a different object
+         * whose sound player had never started. It cancelled the notification,
+         * left the phone ringing, and the user watched a missed call on a phone
+         * that would not stop buzzing.
+         */
+        internal fun heartsPagesNotificationManager(context: Context): CallkitNotificationManager {
+            standaloneNotificationManager?.let { return it }
+
+            FlutterCallkitIncomingPlugin.getInstance()?.getCallkitNotificationManager()?.let { return it }
+
+            val manager = CallkitNotificationManager(
+                context.applicationContext,
+                CallkitSoundPlayerManager(context.applicationContext)
+            )
+            standaloneNotificationManager = manager
+
+            return manager
+        }
         private const val TAG = "CallkitIncomingReceiver"
         var silenceEvents = false
 
@@ -112,6 +159,23 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
     private fun getCallkitNotificationManager(): CallkitNotificationManager? {
         return FlutterCallkitIncomingPlugin.getInstance()?.getCallkitNotificationManager()
     }
+
+    /**
+     * HEARTSPAGES: the same, for a process that has no Flutter in it yet.
+     *
+     * The manager above belongs to the plugin, and the plugin only exists once
+     * Dart has attached to an engine. A push that starts the process has none
+     * of that: `getInstance()` is null, every call here is a `?.` no-op, and a
+     * call rang through to Telecom while the notification that is supposed to
+     * announce it was silently never posted. Nothing logged, because a safe
+     * call that does nothing looks exactly like a safe call that worked.
+     *
+     * So one is built here instead. Held statically because a receiver is a new
+     * object per broadcast, and the same instance has to be there to take the
+     * notification down again.
+     */
+    private fun requireNotificationManager(context: Context): CallkitNotificationManager =
+        heartsPagesNotificationManager(context)
 
     @SuppressLint("MissingPermission")
     private fun registerTelecomIncomingCall(context: Context, data: Bundle) {
@@ -236,7 +300,7 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
                         val intent = CallkitIncomingActivity.getIntent(context, data)
                         context.startActivity(intent)
                     } else {
-                        getCallkitNotificationManager()?.showIncomingNotification(data)
+                        requireNotificationManager(context).showIncomingNotification(data)
                         sendEventFlutter(CallkitConstants.ACTION_CALL_INCOMING, data)
                         addCall(context, incomingData)
                     }
@@ -284,7 +348,8 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
                     driveTelecomConnection(context, data, CallkitConstants.ACTION_CALL_DECLINE)
                     FlutterCallkitIncomingPlugin.notifyEventCallbacks(CallkitEventCallback.CallEvent.DECLINE, data)
                     // clear notification
-                    getCallkitNotificationManager()?.clearIncomingNotification(data, false)
+                    requireNotificationManager(context).clearIncomingNotification(data, false)
+                    releaseStandaloneNotificationManager()
                     sendEventFlutter(CallkitConstants.ACTION_CALL_DECLINE, data)
                     removeCall(context, Data.fromBundle(data))
                 } catch (error: Exception) {
@@ -297,7 +362,8 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
                     driveTelecomConnection(context, data, CallkitConstants.ACTION_CALL_ENDED)
                     FlutterCallkitIncomingPlugin.notifyEventCallbacks(CallkitEventCallback.CallEvent.END, data)
                     // clear notification and stop service
-                    getCallkitNotificationManager()?.clearIncomingNotification(data, false)
+                    requireNotificationManager(context).clearIncomingNotification(data, false)
+                    releaseStandaloneNotificationManager()
                     CallkitNotificationService.stopService(context)
                     sendEventFlutter(CallkitConstants.ACTION_CALL_ENDED, data)
                     removeCall(context, Data.fromBundle(data))
@@ -310,9 +376,14 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
                 try {
                     driveTelecomConnection(context, data, CallkitConstants.ACTION_CALL_TIMEOUT)
                     // clear notification and show miss notification
-                    val notificationManager = getCallkitNotificationManager()
-                    notificationManager?.clearIncomingNotification(data, false)
-                    notificationManager?.showMissCallNotification(data)
+                    val notificationManager = requireNotificationManager(context)
+                    notificationManager.clearIncomingNotification(data, false)
+                    notificationManager.showMissCallNotification(data)
+                    // HEARTSPAGES: after the missed notification, not before.
+                    // The same object has to stop the ringtone it started and
+                    // then put the missed call up; letting go any earlier is
+                    // what left a phone buzzing at a call it had given up on.
+                    releaseStandaloneNotificationManager()
                     sendEventFlutter(CallkitConstants.ACTION_CALL_TIMEOUT, data)
                     removeCall(context, Data.fromBundle(data))
                 } catch (error: Exception) {
@@ -324,7 +395,7 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
                 try {
                     driveTelecomConnection(context, data, CallkitConstants.ACTION_CALL_CONNECTED)
                     // update notification on going connected
-                    getCallkitNotificationManager()?.showOngoingCallNotification(data, true)
+                    requireNotificationManager(context).showOngoingCallNotification(data, true)
                     sendEventFlutter(CallkitConstants.ACTION_CALL_CONNECTED, data)
                 } catch (error: Exception) {
                     Log.e(TAG, null, error)
@@ -333,7 +404,7 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
 
             "${context.packageName}.${CallkitConstants.ACTION_CALL_CALLBACK}" -> {
                 try {
-                    getCallkitNotificationManager()?.clearMissCallNotification(data)
+                    requireNotificationManager(context).clearMissCallNotification(data)
                     sendEventFlutter(CallkitConstants.ACTION_CALL_CALLBACK, data)
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                         val closeNotificationPanel = Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)

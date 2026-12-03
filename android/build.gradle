@@ -18,6 +18,13 @@ android {
 
     sourceSets {
         main.java.srcDirs += 'src/main/kotlin'
+        // HEARTSPAGES: unit tests for the pure helpers. JVM only, so they run
+        // without a device and without Robolectric.
+        test.java.srcDirs += 'src/test/kotlin'
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
     }
 
     compileOptions {
@@ -39,4 +46,7 @@ dependencies {
     implementation 'com.fasterxml.jackson.core:jackson-databind:2.11.1'
     //noinspection GradleDependency
     implementation "io.coil-kt:coil:1.4.0"
+
+    // HEARTSPAGES: see the test source set above.
+    testImplementation 'junit:junit:4.13.2'
 }
