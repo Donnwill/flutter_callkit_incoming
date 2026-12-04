@@ -59,11 +59,23 @@ class CallkitIncomingActivity : Activity() {
         fun getIntentEnded(context: Context, isAccepted: Boolean): Intent {
             val intent = Intent("${context.packageName}.${ACTION_ENDED_CALL_INCOMING}")
             intent.putExtra("ACCEPTED", isAccepted)
+            // HEARTSPAGES: no component on this one.
+            //
+            // What listens for it is a BroadcastReceiver this activity
+            // registers at runtime, and an explicit broadcast can only reach a
+            // component declared in the manifest. Naming the activity class
+            // here, which is not a receiver at all, meant the broadcast was
+            // sent to an address nothing was listening at.
+            //
+            // So the call screen closed only when it closed itself, which is
+            // what Accept and Decline do. Every other ending left it on the
+            // screen: a caller who gave up, a call answered on another device,
+            // the plugin's own ring timeout. On a locked phone it sat there
+            // offering Accept for a call that was already over.
+            //
+            // `setPackage` keeps the broadcast inside the app, which is what
+            // the implicit broadcast restrictions ask for.
             intent.setPackage(context.packageName)
-            intent.setClassName(
-                context.packageName,
-                "com.hiennv.flutter_callkit_incoming.CallkitIncomingActivity"
-            )
             return intent
         }
     }
@@ -328,7 +340,18 @@ class CallkitIncomingActivity : Activity() {
         llAction = findViewById(R.id.llAction)
 
         val params = llAction.layoutParams as MarginLayoutParams
-        params.setMargins(0, 0, 0, Utils.getNavigationBarHeight(this@CallkitIncomingActivity))
+        // HEARTSPAGES: lifted clear of the navigation bar rather than resting
+        // on it. Flush against the bar, Accept and Decline and the words under
+        // them read as though they were sliding off the bottom of the screen,
+        // and on a phone using gesture navigation the labels sit in the swipe
+        // area itself.
+        params.setMargins(
+            0,
+            0,
+            0,
+            Utils.getNavigationBarHeight(this@CallkitIncomingActivity) +
+                resources.getDimensionPixelSize(R.dimen.hp_action_lift)
+        )
         llAction.layoutParams = params
 
         ivAcceptCall = findViewById(R.id.ivAcceptCall)
