@@ -340,7 +340,18 @@ class CallkitIncomingActivity : Activity() {
         llAction = findViewById(R.id.llAction)
 
         val params = llAction.layoutParams as MarginLayoutParams
-        params.setMargins(0, 0, 0, Utils.getNavigationBarHeight(this@CallkitIncomingActivity))
+        // HEARTSPAGES: lifted clear of the navigation bar rather than resting
+        // on it. Flush against the bar, Accept and Decline and the words under
+        // them read as though they were sliding off the bottom of the screen,
+        // and on a phone using gesture navigation the labels sit in the swipe
+        // area itself.
+        params.setMargins(
+            0,
+            0,
+            0,
+            Utils.getNavigationBarHeight(this@CallkitIncomingActivity) +
+                resources.getDimensionPixelSize(R.dimen.hp_action_lift)
+        )
         llAction.layoutParams = params
 
         ivAcceptCall = findViewById(R.id.ivAcceptCall)
