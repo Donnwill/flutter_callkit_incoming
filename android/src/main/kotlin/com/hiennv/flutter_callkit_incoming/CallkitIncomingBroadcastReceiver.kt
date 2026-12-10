@@ -271,7 +271,19 @@ class CallkitIncomingBroadcastReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             null
         } ?: return
-        val conn = CallkitConnection.find(parsed.id) ?: return
+        val conn = CallkitConnection.find(parsed.id) ?: run {
+            // Nothing to end yet. Telecom builds the Connection asynchronously,
+            // so an ending that arrives first used to be dropped here and the
+            // Connection that followed was left with nobody to close it. It is
+            // remembered instead, and cancelled on creation.
+            when (action) {
+                CallkitConstants.ACTION_CALL_ENDED,
+                CallkitConstants.ACTION_CALL_DECLINE,
+                CallkitConstants.ACTION_CALL_TIMEOUT,
+                -> CallkitConnection.rememberEndedBeforeCreated(parsed.id)
+            }
+            return
+        }
         when (action) {
             CallkitConstants.ACTION_CALL_ACCEPT -> conn.markAccepted()
             // Outgoing call answered by the remote side — drive the dialing
