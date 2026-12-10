@@ -52,7 +52,56 @@ class CallkitConnection(
 
         private val activeConnections = ConcurrentHashMap<String, CallkitConnection>()
 
+        /**
+         * Calls ended before Telecom had finished creating them.
+         *
+         * `placeCall` and `addNewIncomingCall` are asynchronous: Telecom calls
+         * back into [CallkitConnectionService] to build the Connection some
+         * time after the app asked for the call. An app that ends the call in
+         * that window finds nothing to end, because [find] has nothing yet,
+         * and the Connection that arrives afterwards belongs to a call nobody
+         * is on. Nothing ever disconnects it, so Telecom holds it until the
+         * process is force-stopped, and the next call the user places is met
+         * with "this will end your other call".
+         *
+         * Measured on a Moto G54 and an A33, with two phones calling each
+         * other at the same moment: 21 ms between the ending and
+         * `onCreateOutgoingConnection` in the closest case.
+         *
+         * So the ending is remembered instead of being lost, and the
+         * Connection is cancelled the moment it is asked for. Consumed on
+         * read: one ending cancels one creation.
+         */
+        private val endedBeforeCreated = ConcurrentHashMap<String, Long>()
+
+        /** Enough to outlive any creation still in flight. */
+        private const val ENDED_MEMORY = 64
+
         fun find(callId: String): CallkitConnection? = activeConnections[callId]
+
+        /**
+         * Remembers an ending that arrived before there was anything to end.
+         * See [endedBeforeCreated].
+         */
+        fun rememberEndedBeforeCreated(callId: String) {
+            if (callId.isEmpty()) return
+
+            endedBeforeCreated[callId] = System.currentTimeMillis()
+
+            if (endedBeforeCreated.size > ENDED_MEMORY) {
+                endedBeforeCreated.entries
+                    .sortedBy { it.value }
+                    .take(endedBeforeCreated.size - ENDED_MEMORY)
+                    .forEach { endedBeforeCreated.remove(it.key) }
+            }
+        }
+
+        /**
+         * True when this call was ended before it existed, which also forgets
+         * it. See [endedBeforeCreated].
+         */
+        fun consumeEndedBeforeCreated(callId: String): Boolean =
+            endedBeforeCreated.remove(callId) != null
 
         fun register(callId: String, conn: CallkitConnection) {
             activeConnections[callId] = conn
@@ -65,6 +114,7 @@ class CallkitConnection(
         /** For testing / cleanup — release all refs (Connection objects already destroyed by OS). */
         fun clearAll() {
             activeConnections.clear()
+            endedBeforeCreated.clear()
         }
 
         fun activeCount(): Int = activeConnections.size
