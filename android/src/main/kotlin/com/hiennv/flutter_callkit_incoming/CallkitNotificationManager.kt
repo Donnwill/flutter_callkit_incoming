@@ -517,7 +517,20 @@ class CallkitNotificationManager(
                 val headers =
                     data.getSerializable(CallkitConstants.EXTRA_CALLKIT_HEADERS) as HashMap<String, Any?>
 
-                if (targetMissingAvatarCustom == null) targetMissingAvatarCustom =
+                // One target per missed call, not one for the app.
+                //
+                // Cached, it kept the notification id of the *first* missed
+                // call for the life of the manager, while the views it writes
+                // into (notificationMissingViews and the builder beside it)
+                // belong to whichever call built last. So a second missed call
+                // would load its avatar and re-post under the first call's id
+                // with the second call's content, and one of the two
+                // notifications was left with no custom view at all: the app
+                // icon and the words "missed call", no name and no face.
+                //
+                // Needs two missed calls to show, and depends on how long the
+                // image takes, which is what made it look intermittent.
+                targetMissingAvatarCustom =
                     createMissingAvatarTargetCustom(missedNotificationId)
                 ImageLoaderProvider.loadImage(
                     context,
