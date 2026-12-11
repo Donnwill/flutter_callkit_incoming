@@ -20,6 +20,7 @@ import android.content.DialogInterface
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.media.AudioManager
 import android.media.RingtoneManager
@@ -595,6 +596,11 @@ class CallkitNotificationManager(
             notificationMissingBuilder?.color = Color.parseColor(actionColor)
         } catch (_: Exception) {
         }
+        // HEARTSPAGES: the Call back pill takes the action colour too, not just
+        // the notification's accent. Its background, its label and its arrow
+        // were each a fixed colour in the layout, so an app with more than one
+        // theme had one themed notification with a pill from a different one.
+        tintCallback(context, actionColor)
         val notification = notificationMissingBuilder?.build()
         if (notification != null) {
             getNotificationManager().notify(missedNotificationId, notification)
@@ -982,6 +988,46 @@ class CallkitNotificationManager(
     private fun getActivityPendingIntent(id: Int, data: Bundle): PendingIntent {
         val intent = CallkitIncomingActivity.getIntent(context, data)
         return PendingIntent.getActivity(context, id, intent, getFlagPendingIntent())
+    }
+
+    /**
+     * HEARTSPAGES: colours the Call back pill from the action colour.
+     *
+     * The label and the arrow take a colour chosen against the pill rather than
+     * a second value passed in: there is nothing to pass it through, and the
+     * only question that matters is whether dark or light reads on top. The
+     * threshold is sRGB relative luminance, the same rule a contrast checker
+     * uses.
+     *
+     * The background is a tint over the layout's own rounded shape, which keeps
+     * the corners. Tinting a RemoteViews background needs API 31; below that
+     * the pill keeps the colour it was drawn in, which is the behaviour this
+     * replaces rather than a regression.
+     */
+    private fun tintCallback(context: Context, actionColor: String) {
+        val accent = try {
+            Color.parseColor(actionColor)
+        } catch (_: Exception) {
+            return
+        }
+
+        val luminance = (0.2126 * Color.red(accent) + 0.7152 * Color.green(accent) +
+            0.0722 * Color.blue(accent)) / 255.0
+        val onAccent = if (luminance > 0.5) Color.parseColor("#1A1A1A") else Color.WHITE
+
+        for (views in listOfNotNull(notificationMissingViews, notificationMissingSmallViews)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                views.setColorStateList(
+                    R.id.llCallback, "setBackgroundTintList", ColorStateList.valueOf(accent)
+                )
+            }
+            views.setTextColor(R.id.tvCallback, onAccent)
+
+            // Looked up by name: an id the host app added to its own copy of
+            // the layout is not in this library's R.
+            val arrow = context.resources.getIdentifier("ivCallback", "id", context.packageName)
+            if (arrow != 0) views.setInt(arrow, "setColorFilter", onAccent)
+        }
     }
 
     private fun getAppPendingIntent(id: Int, data: Bundle): PendingIntent {
