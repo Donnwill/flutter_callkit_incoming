@@ -539,6 +539,14 @@ class CallkitNotificationManager(
                     headers,
                     targetMissingAvatarCustom
                 )
+            } else {
+                // HEARTSPAGES: no face to show, so the placeholder behind it is
+                // what the user sees, and it was drawn in one fixed colour. It
+                // is tinted here rather than beside the pill, because this is
+                // the one branch that knows no bitmap is coming: tinting it
+                // where a picture might still arrive would colour the
+                // partner's face instead.
+                tintAvatarPlaceholder(actionColorOf(data))
             }
             notificationMissingBuilder?.setStyle(NotificationCompat.DecoratedCustomViewStyle())
             notificationMissingBuilder?.setCustomContentView(notificationMissingSmallViews)
@@ -1004,6 +1012,28 @@ class CallkitNotificationManager(
      * the pill keeps the colour it was drawn in, which is the behaviour this
      * replaces rather than a regression.
      */
+    /** HEARTSPAGES: the action colour as posted, or the plugin's own default. */
+    private fun actionColorOf(data: Bundle): String =
+        data.getString(CallkitConstants.EXTRA_CALLKIT_ACTION_COLOR, "#4CAF50") ?: "#4CAF50"
+
+    /**
+     * HEARTSPAGES: colours the stand-in shown when there is no picture.
+     *
+     * Only ever called where the avatar url is empty, so there is no bitmap on
+     * its way that this could tint by mistake. The two share one ImageView.
+     */
+    private fun tintAvatarPlaceholder(actionColor: String) {
+        val accent = try {
+            Color.parseColor(actionColor)
+        } catch (_: Exception) {
+            return
+        }
+
+        for (views in listOfNotNull(notificationMissingViews, notificationMissingSmallViews)) {
+            views.setInt(R.id.ivAvatar, "setColorFilter", accent)
+        }
+    }
+
     private fun tintCallback(context: Context, actionColor: String) {
         val accent = try {
             Color.parseColor(actionColor)
